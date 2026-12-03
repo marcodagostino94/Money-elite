@@ -10057,3 +10057,14 @@ header h1 {
     width: 100%;
   }
 }
+.account-row .voucher-balance-count {
+  display: inline-block;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: normal;
+}
+.account-row.voucher-account > div:nth-child(2) > strong {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+}

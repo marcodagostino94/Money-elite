@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { remainingVouchers } from "./vouchers";
 
 export type MoneyAccount = {
   id: string;
@@ -611,16 +612,6 @@ export async function loadMoneyData(supabase: SupabaseClient, userId: string) {
           : transaction.amount)
       );
     }, 0);
-    const voucherDelta = relevant.reduce(
-      (sum, transaction) =>
-        transaction.accountId === row.id && transaction.voucherCount
-          ? sum +
-            (transaction.kind === "expense"
-              ? -transaction.voucherCount
-              : transaction.voucherCount)
-          : sum,
-      0,
-    );
     return {
       id: row.id,
       name: row.name,
@@ -631,9 +622,7 @@ export async function loadMoneyData(supabase: SupabaseClient, userId: string) {
         row.voucher_unit_value == null ? null : Number(row.voucher_unit_value),
       voucherCount:
         row.type === "meal_vouchers"
-          ? Math.round(
-              Number(row.opening_balance) / Number(row.voucher_unit_value),
-            ) + voucherDelta
+          ? remainingVouchers(Number(row.opening_balance) + delta, row.voucher_unit_value == null ? null : Number(row.voucher_unit_value))
           : 0,
       hidden: row.hidden_from_totals,
       archived: Boolean(row.archived_at),

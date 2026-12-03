@@ -15,6 +15,7 @@ import {
 } from "@/lib/offline";
 import { CondominiumSection } from "./condominium";
 import { TfrHistory } from "./tfr-history";
+import { remainingVouchers, voucherLabel } from "@/lib/money/vouchers";
 import {
   formatItalianDate,
   loadMoneyData,
@@ -3458,7 +3459,7 @@ function AccountsSectionReal({
           <small>
             {rows.length} {rows.length === 1 ? "movimento" : "movimenti"}
             {detail.type === "meal_vouchers"
-              ? ` · ${detail.voucherCount} buoni`
+              ? ` · ${voucherLabel(detail.balance, detail.voucherUnitValue)}`
               : ""}
           </small>
         </div>
@@ -3517,6 +3518,7 @@ function AccountsSectionReal({
           {account.hidden
             ? "Saldo nascosto"
             : accountMoney(account.balance, account.currency)}
+          {account.type === "meal_vouchers" && !account.hidden && <span className="voucher-balance-count"> · {remainingVouchers(account.balance, account.voucherUnitValue).toLocaleString("it-IT")} buoni</span>}
         </strong>
         {account.accountRole === "deposit" && (
           <span className="interest-label">
@@ -3764,13 +3766,8 @@ function AccountsSectionReal({
                 {account.hidden
                   ? "Saldo nascosto"
                   : accountMoney(account.balance, account.currency)}
+                {account.type === "meal_vouchers" && !account.hidden && <span className="voucher-balance-count"> · {remainingVouchers(account.balance, account.voucherUnitValue).toLocaleString("it-IT")} buoni</span>}
               </strong>
-              {account.type === "meal_vouchers" && !account.hidden && (
-                <div className="voucher-meter">
-                  <i style={{ width: "60%" }} />
-                  <span>{account.voucherCount} buoni</span>
-                </div>
-              )}
             </div>
             <button
               className="eye-button modern"
@@ -8584,7 +8581,7 @@ function InformationSection() {
         <img src={assetPath("/money-elite-icon.png")} alt="Money Elite" />
         <div>
           <small>VERSIONE ATTUALE</small>
-          <h2>Money Elite versione 14.1</h2>
+          <h2>Money Elite versione 14.2</h2>
           <p>
             Gestione personale di conti, transazioni, pianificate, abbonamenti,
             finanziamenti, carte e budget.
@@ -12611,28 +12608,22 @@ export default function Home() {
       if (payload.card_id) return current;
       return current.map((account) => {
         let delta = 0;
-        let voucherDelta = 0;
         if (payload.kind === "transfer") {
           if (account.id === payload.account_id) delta -= payload.amount;
           if (account.id === payload.destination_account_id)
             delta += payload.destination_amount ?? payload.amount;
         } else if (account.id === payload.account_id) {
           delta += payload.kind === "expense" ? -payload.amount : payload.amount;
-          if (account.type === "meal_vouchers" && payload.voucher_count)
-            voucherDelta +=
-              payload.kind === "expense"
-                ? -payload.voucher_count
-                : payload.voucher_count;
         }
-        return delta || voucherDelta
+        return delta
           ? {
               ...account,
               balance: account.balance + delta,
-              voucherCount: account.voucherCount + voucherDelta,
+              voucherCount: account.type === "meal_vouchers" ? remainingVouchers(account.balance + delta, account.voucherUnitValue) : account.voucherCount,
             }
           : account;
       });
-    }, base);
+    }, base.map(account => account.type === "meal_vouchers" ? { ...account, voucherCount: remainingVouchers(account.balance, account.voucherUnitValue) } : account));
   const applySnapshot = async (
     data: MoneyDataSnapshot,
     activeUser: User,
