@@ -3,7 +3,8 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import * as L from "lucide-react";
 import type { User } from "@supabase/supabase-js";
-import { getSupabaseBrowserClient } from "@/lib/supabase/client";
+import { getSupabaseBrowserClient, getLocallyStoredUser } from "@/lib/supabase/client";
+import { withDeadline } from "@/lib/connectivity";
 import {
   enqueueOfflineTransaction,
   listOfflineTransactions,
@@ -8581,7 +8582,7 @@ function InformationSection() {
         <img src={assetPath("/money-elite-icon.png")} alt="Money Elite" />
         <div>
           <small>VERSIONE ATTUALE</small>
-          <h2>Money Elite versione 14.2</h2>
+          <h2>Money Elite versione 14.3</h2>
           <p>
             Gestione personale di conti, transazioni, pianificate, abbonamenti,
             finanziamenti, carte e budget.
@@ -12564,6 +12565,11 @@ export default function Home() {
   const [dataError, setDataError] = useState("");
   const [isOnline, setIsOnline] = useState(true);
   const [offlinePendingCount, setOfflinePendingCount] = useState(0);
+  const loadedLocalUser = useRef<string | null>(null);
+  const refreshRunning = useRef(false);
+  const refreshAgain = useRef<User | null>(null);
+  const currentUserId = useRef<string | null>(null);
+  currentUserId.current = user?.id ?? null;
   const [selectedTransaction, setSelectedTransaction] =
     useState<Transaction | null>(null);
   useEffect(() => {
@@ -12632,7 +12638,9 @@ export default function Home() {
     const queue = includeQueue
       ? await listOfflineTransactions(activeUser.id)
       : [];
-    const queuedPayloads = queue.map((item) => item.payload);
+    if (currentUserId.current !== activeUser.id) return;
+    const existingIds = new Set(data.transactions.map((item) => item.id));
+    const queuedPayloads = queue.filter((item) => !existingIds.has(item.id)).map((item) => item.payload);
     const orderedAccounts = accountsWithQueue(data.accounts, queuedPayloads);
     setAccounts(orderedAccounts);
     setPrimaryCurrency(data.primaryCurrency);
@@ -12665,15 +12673,16 @@ export default function Home() {
   };
   const flushOfflineQueue = async (activeUser: User) => {
     const queue = await listOfflineTransactions(activeUser.id);
-    setOfflinePendingCount(queue.length);
+    const uploaded: string[] = [];
     for (const item of queue) {
-      const { error } = await getSupabaseBrowserClient()
+      const { error } = await withDeadline(getSupabaseBrowserClient()
         .from("transactions")
-        .upsert(item.payload, { onConflict: "id" });
+        .upsert(item.payload, { onConflict: "id", ignoreDuplicates: true }));
       if (error) throw error;
-      await removeOfflineTransaction(item.id);
+      uploaded.push(item.id);
     }
-    setOfflinePendingCount(0);
+    // Keep the durable queue until a fresh server snapshot has been saved.
+    return uploaded;
   };
   const accrueDailyInterest = async (
     data: Awaited<ReturnType<typeof loadMoneyData>>,
@@ -12776,8 +12785,23 @@ export default function Home() {
   };
   const refreshData = async (activeUser = user) => {
     if (!activeUser) return;
+    if (refreshRunning.current) {
+      refreshAgain.current = activeUser;
+      return;
+    }
+    refreshRunning.current = true;
     const sequence = ++refreshSequence.current;
     try {
+      // Show the saved data before contacting the network, even if onLine is true.
+      if (loadedLocalUser.current !== activeUser.id) {
+        const cached = await loadOfflineSnapshot(activeUser.id).catch(() => null);
+        if (currentUserId.current !== activeUser.id) return;
+        if (cached) {
+          await applySnapshot(cached.data, activeUser);
+          loadedLocalUser.current = activeUser.id;
+          setDataBusy(false);
+        }
+      }
       if (!navigator.onLine) {
         const cached = await loadOfflineSnapshot(activeUser.id);
         if (!cached)
@@ -12786,24 +12810,29 @@ export default function Home() {
           );
         if (sequence !== refreshSequence.current) return;
         await applySnapshot(cached.data, activeUser);
+        setIsOnline(false);
         setDataError("");
         return;
       }
-      await flushOfflineQueue(activeUser);
-      let data = await loadMoneyData(getSupabaseBrowserClient(), activeUser.id);
-      if (await accrueDailyInterest(data, activeUser))
-        data = await loadMoneyData(getSupabaseBrowserClient(), activeUser.id);
+      const uploaded = await flushOfflineQueue(activeUser);
+      let data = await withDeadline(loadMoneyData(getSupabaseBrowserClient(), activeUser.id));
+      if (await withDeadline(accrueDailyInterest(data, activeUser)))
+        data = await withDeadline(loadMoneyData(getSupabaseBrowserClient(), activeUser.id));
 
       // Saving a transaction triggers both the explicit refresh below and a
       // Supabase realtime event. Never let an older/slower refresh overwrite a
       // newer snapshot, otherwise balances can temporarily revert or jump.
-      if (sequence !== refreshSequence.current) return;
+      if (sequence !== refreshSequence.current || currentUserId.current !== activeUser.id) return;
       await saveOfflineSnapshot(activeUser.id, data);
-      await applySnapshot(data, activeUser, false);
+      for (const id of uploaded) await removeOfflineTransaction(id);
+      await applySnapshot(data, activeUser);
+      loadedLocalUser.current = activeUser.id;
+      setIsOnline(true);
       setDataError("");
     } catch (error) {
-      if (sequence !== refreshSequence.current) return;
+      if (sequence !== refreshSequence.current || currentUserId.current !== activeUser.id) return;
       console.error(error);
+      setIsOnline(false);
       const cached = await loadOfflineSnapshot(activeUser.id).catch(() => null);
       if (cached) {
         await applySnapshot(cached.data, activeUser);
@@ -12818,11 +12847,21 @@ export default function Home() {
           : "Errore sconosciuto";
       setDataError(`Sincronizzazione non completata: ${message}`);
     } finally {
-      if (sequence === refreshSequence.current) setDataBusy(false);
+      refreshRunning.current = false;
+      if (sequence === refreshSequence.current && currentUserId.current === activeUser.id) setDataBusy(false);
+      if (refreshAgain.current) {
+        const nextUser = refreshAgain.current;
+        refreshAgain.current = null;
+        if (currentUserId.current === nextUser.id) void refreshData(nextUser);
+      }
     }
   };
   const saveTransaction = async (transaction: Transaction) => {
     if (!user) return;
+    if (modal?.editing && transactions.find((item) => item.id === transaction.id)?.offlinePending) {
+      setDataError("Attendi la sincronizzazione del movimento prima di modificarlo.");
+      return;
+    }
     if (
       !isOnline &&
       (modal?.editing ||
@@ -13029,6 +13068,20 @@ export default function Home() {
       notes: transaction.notes?.trim() || null,
     };
     const optimisticVisual = category ? categoryVisual(category) : null;
+    const queueLocally = !modal?.editing && !transaction.planned &&
+      !transaction.isRefund && !recurrenceId;
+    if (queueLocally) {
+      try {
+        await enqueueOfflineTransaction({
+          id: transaction.id, userId: user.id,
+          createdAt: new Date().toISOString(),
+          payload: payload as OfflineTransactionPayload,
+        });
+      } catch {
+        setDataError("Impossibile salvare sul dispositivo. Il movimento non è stato salvato: riprova senza chiudere la schermata.");
+        return;
+      }
+    }
     const optimisticTransaction: Transaction = {
       ...transaction,
       accountId: account.id,
@@ -13048,7 +13101,7 @@ export default function Home() {
           ? transaction.dueDate
           : null,
       accounted: Boolean(transaction.accounted),
-      offlinePending: !isOnline,
+      offlinePending: queueLocally,
     };
     setTransactions((current) =>
       modal?.editing
@@ -13058,17 +13111,12 @@ export default function Home() {
         : [optimisticTransaction, ...current],
     );
     setModal(null);
-    if (!isOnline) {
+    if (queueLocally) {
       const offlinePayload = payload as OfflineTransactionPayload;
-      await enqueueOfflineTransaction({
-        id: transaction.id,
-        userId: user.id,
-        createdAt: new Date().toISOString(),
-        payload: offlinePayload,
-      });
       setOfflinePendingCount((count) => count + 1);
       setAccounts((current) => accountsWithQueue(current, [offlinePayload]));
       setDataError("");
+      if (navigator.onLine) void refreshData(user);
       return;
     }
     const result = modal?.editing
@@ -13288,6 +13336,10 @@ export default function Home() {
     });
   };
   const accountTransaction = async () => {
+    if (transactions.find((item) => item.id === selectedTransaction?.id)?.offlinePending) {
+      setDataError("Attendi la sincronizzazione del movimento prima di contabilizzarlo.");
+      return;
+    }
     if (!isOnline) {
       setDataError("Per contabilizzare una transazione serve Internet.");
       return;
@@ -13312,6 +13364,10 @@ export default function Home() {
     await refreshData();
   };
   const beginRefund = () => {
+    if (transactions.find((item) => item.id === selectedTransaction?.id)?.offlinePending) {
+      setDataError("Attendi la sincronizzazione del movimento prima di rimborsarlo.");
+      return;
+    }
     if (!isOnline) {
       setDataError("Per creare un rimborso serve Internet.");
       return;
@@ -13337,9 +13393,21 @@ export default function Home() {
   };
   useEffect(() => {
     const supabase = getSupabaseBrowserClient();
-    supabase.auth.getSession().then(({ data }) => {
+    let active = true;
+    const localUser = getLocallyStoredUser();
+    if (localUser) {
+      setUser(localUser);
+      setAuthReady(true);
+    }
+    withDeadline(supabase.auth.getSession()).then(({ data, error }) => {
+      if (!active) return;
+      if (error) throw error;
       setUser(data.session?.user ?? null);
       setAuthReady(true);
+    }).catch(() => {
+      if (!active) return;
+      setAuthReady(true);
+      setIsOnline(false);
     });
     const { data: listener } = supabase.auth.onAuthStateChange(
       (_event, session) => {
@@ -13347,7 +13415,7 @@ export default function Home() {
         setAuthReady(true);
       },
     );
-    return () => listener.subscription.unsubscribe();
+    return () => { active = false; listener.subscription.unsubscribe(); };
   }, []);
 
   useEffect(() => {
@@ -13356,7 +13424,7 @@ export default function Home() {
     window.addEventListener("online", updateConnection);
     window.addEventListener("offline", updateConnection);
     if ("serviceWorker" in navigator)
-      void navigator.serviceWorker.register(assetPath("/sw.js"));
+      void navigator.serviceWorker.register(assetPath("/sw.js")).catch(console.error);
     return () => {
       window.removeEventListener("online", updateConnection);
       window.removeEventListener("offline", updateConnection);
@@ -13364,16 +13432,8 @@ export default function Home() {
   }, []);
 
   useEffect(() => {
-    if (user && isOnline) {
-      setDataBusy(transactions.length === 0);
-      void refreshData(user);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isOnline]);
-
-  useEffect(() => {
     if (!user) return;
-    setDataBusy(true);
+    if (loadedLocalUser.current !== user.id) setDataBusy(true);
     void refreshData(user);
     if (!isOnline) return;
     const supabase = getSupabaseBrowserClient();
@@ -13445,6 +13505,22 @@ export default function Home() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id, isOnline]);
+
+  useEffect(() => {
+    if (!user) return;
+    const retry = () => {
+      if (navigator.onLine && document.visibilityState === "visible") void refreshData(user);
+    };
+    const timer = window.setInterval(retry, 30000);
+    window.addEventListener("focus", retry);
+    document.addEventListener("visibilitychange", retry);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", retry);
+      document.removeEventListener("visibilitychange", retry);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.id]);
 
   const signOut = async () => {
     await getSupabaseBrowserClient().auth.signOut();
@@ -13597,6 +13673,10 @@ export default function Home() {
     await refreshData();
   };
   const removeTransaction = async (transaction: Transaction) => {
+    if (transactions.find((item) => item.id === transaction.id)?.offlinePending) {
+      setDataError("Attendi la sincronizzazione del movimento prima di eliminarlo.");
+      return;
+    }
     if (!isOnline) {
       setDataError("Per eliminare una transazione serve Internet.");
       return;

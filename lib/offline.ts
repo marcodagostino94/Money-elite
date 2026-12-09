@@ -77,16 +77,23 @@ function requestResult<T>(request: IDBRequest<T>): Promise<T> {
   });
 }
 
+function transactionCommitted(transaction: IDBTransaction): Promise<void> {
+  return new Promise((resolve, reject) => {
+    transaction.oncomplete = () => resolve();
+    transaction.onabort = () => reject(transaction.error ?? new Error("Salvataggio locale interrotto"));
+    transaction.onerror = () => reject(transaction.error);
+  });
+}
+
 export async function saveOfflineSnapshot(
   userId: string,
   data: MoneyDataSnapshot,
 ) {
   const database = await openDatabase();
   const transaction = database.transaction(SNAPSHOTS, "readwrite");
-  await requestResult(
-    transaction.objectStore(SNAPSHOTS).put({ userId, savedAt: Date.now(), data }),
-  );
-  database.close();
+  const committed = transactionCommitted(transaction);
+  transaction.objectStore(SNAPSHOTS).put({ userId, savedAt: Date.now(), data });
+  try { await committed; } finally { database.close(); }
 }
 
 export async function loadOfflineSnapshot(userId: string) {
@@ -102,8 +109,9 @@ export async function loadOfflineSnapshot(userId: string) {
 export async function enqueueOfflineTransaction(item: OfflineQueueItem) {
   const database = await openDatabase();
   const transaction = database.transaction(QUEUE, "readwrite");
-  await requestResult(transaction.objectStore(QUEUE).put(item));
-  database.close();
+  const committed = transactionCommitted(transaction);
+  transaction.objectStore(QUEUE).put(item);
+  try { await committed; } finally { database.close(); }
 }
 
 export async function listOfflineTransactions(userId: string) {
@@ -119,6 +127,7 @@ export async function listOfflineTransactions(userId: string) {
 export async function removeOfflineTransaction(id: string) {
   const database = await openDatabase();
   const transaction = database.transaction(QUEUE, "readwrite");
-  await requestResult(transaction.objectStore(QUEUE).delete(id));
-  database.close();
+  const committed = transactionCommitted(transaction);
+  transaction.objectStore(QUEUE).delete(id);
+  try { await committed; } finally { database.close(); }
 }
