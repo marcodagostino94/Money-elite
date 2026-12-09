@@ -8883,6 +8883,12 @@ header h1 {
 .compact-account-header > div p {
   display: none;
 }
+.account-ledger-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 16px; margin: 20px 4px 12px; font-size: 17px; }
+.account-ledger-heading small { font-size: 12px; font-weight: 400; color: var(--muted); }
+.account-accounted-group { margin-top: 28px; padding-top: 12px; border-top: 1px solid var(--line); }
+.account-verification-option { display: flex !important; align-items: center; gap: 12px; }
+.account-verification-option input { width: 20px !important; height: 20px; min-height: 20px; flex: 0 0 20px; }
+.account-projected-summary { margin-top: -6px; }
 .account-compact-summary {
   display: grid;
   grid-template-columns: auto 1fr auto;

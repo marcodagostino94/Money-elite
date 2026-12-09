@@ -6,6 +6,7 @@ export type MoneyAccount = {
   name: string;
   type: "bank" | "cash" | "savings" | "meal_vouchers" | "other";
   openingBalance: number;
+  verifyAccounting?: boolean;
   balance: number;
   voucherUnitValue: number | null;
   voucherCount: number;
@@ -617,6 +618,7 @@ export async function loadMoneyData(supabase: SupabaseClient, userId: string) {
       name: row.name,
       type: row.type,
       openingBalance: Number(row.opening_balance),
+      verifyAccounting: Boolean(row.verify_accounting),
       balance: Number(row.opening_balance) + delta,
       voucherUnitValue:
         row.voucher_unit_value == null ? null : Number(row.voucher_unit_value),

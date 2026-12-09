@@ -17,6 +17,7 @@ import {
 import { CondominiumSection } from "./condominium";
 import { TfrHistory } from "./tfr-history";
 import { remainingVouchers, voucherLabel } from "@/lib/money/vouchers";
+import { accountView } from "@/lib/money/account-view";
 import {
   formatItalianDate,
   loadMoneyData,
@@ -89,6 +90,7 @@ type Transaction = {
 };
 
 type AccountDraft = {
+  verifyAccounting: boolean;
   name: string;
   type: MoneyAccount["type"];
   openingBalance: number;
@@ -2950,6 +2952,7 @@ function AccountModal({
     amountInput(currentAccount?.voucherUnitValue ?? 8),
   );
   const [notes, setNotes] = useState(currentAccount?.notes ?? "");
+  const [verifyAccounting, setVerifyAccounting] = useState(currentAccount?.verifyAccounting ?? false);
   const [icon, setIcon] = useState(currentAccount?.icon ?? "bank");
   const [currency, setCurrency] = useState(
     currentAccount?.currency ?? primaryCurrency,
@@ -3007,6 +3010,7 @@ function AccountModal({
             name: row.name,
             type: row.type,
             openingBalance: Number(row.opening_balance || 0),
+            verifyAccounting: Boolean(row.verify_accounting),
             balance: 0,
             voucherUnitValue: null,
             voucherCount: 0,
@@ -3042,6 +3046,7 @@ function AccountModal({
           await save(
             {
               name: name.trim(),
+              verifyAccounting,
               type: isContainer ? "other" : type,
               openingBalance: isContainer
                 ? 0
@@ -3276,6 +3281,13 @@ function AccountModal({
               />
             </label>
           ))}
+        {!isContainer && (
+          <label className="checkbox-line account-verification-option">
+            <input type="checkbox" checked={verifyAccounting}
+              onChange={(event) => setVerifyAccounting(event.target.checked)} />
+            <span>Verifica contabilizzazione</span>
+          </label>
+        )}
         {!isContainer && accountRole === "deposit" && (
           <label>
             Interesse annuo lordo (%)
@@ -3394,12 +3406,7 @@ function AccountsSectionReal({
         (transaction.accountId === detail.id ||
           transaction.destinationAccountId === detail.id),
     );
-    const rows = accountTransactions
-      .filter((transaction) => dateInMonth(transaction.dateISO, detailMonth))
-      .filter(
-        (transaction) => !nonAccountedOnly || transaction.accounted === false,
-      )
-      .map((transaction) =>
+    const signedTransactions = accountTransactions.map((transaction) =>
         transaction.kind === "transfer"
           ? {
               ...transaction,
@@ -3413,6 +3420,9 @@ function AccountsSectionReal({
             }
           : transaction,
       );
+    const view = accountView(signedTransactions, detail.openingBalance, detailMonth,
+      toIsoDate(new Date()), Boolean(detail.verifyAccounting), nonAccountedOnly);
+    const rows = view.visible;
     return (
       <section className="section-page">
         <div className="inner-page-header compact-account-header">
@@ -3456,14 +3466,40 @@ function AccountsSectionReal({
         </div>
         <div className="account-compact-summary">
           <span>Saldo ad oggi</span>
-          <strong>{accountMoney(detail.balance, detail.currency)}</strong>
+          <strong>{accountMoney(view.todayBalance, detail.currency)}</strong>
           <small>
             {rows.length} {rows.length === 1 ? "movimento" : "movimenti"}
             {detail.type === "meal_vouchers"
-              ? ` · ${voucherLabel(detail.balance, detail.voucherUnitValue)}`
+              ? ` · ${voucherLabel(view.todayBalance, detail.voucherUnitValue)}`
               : ""}
           </small>
         </div>
+        {view.showEndBalance && (
+          <div className="account-compact-summary account-projected-summary">
+            <span>Saldo al {formatItalianDate(view.endDate)}</span>
+            <strong>{accountMoney(view.endBalance, detail.currency)}</strong>
+          </div>
+        )}
+        {detail.verifyAccounting ? (
+          <>
+            <h3 className="account-ledger-heading">Da contabilizzare <small>Tutti i mesi · {view.pending.length}</small></h3>
+            <article className="panel month-transactions">
+              {view.pending.length ? view.pending.map(transaction => (
+                <TransactionRow key={transaction.id} t={transaction} onOpen={openTransaction} />
+              )) : <div className="empty">Nessuna transazione da contabilizzare.</div>}
+            </article>
+            {!nonAccountedOnly && (
+              <div className="account-accounted-group">
+                <h3 className="account-ledger-heading">Contabilizzate <small>{monthLabel(detailMonth)} · {view.accounted.length}</small></h3>
+                <article className="panel month-transactions">
+                  {view.accounted.length ? view.accounted.map(transaction => (
+                    <TransactionRow key={transaction.id} t={transaction} onOpen={openTransaction} />
+                  )) : <div className="empty">Nessuna transazione contabilizzata in {monthLabel(detailMonth)}.</div>}
+                </article>
+              </div>
+            )}
+          </>
+        ) : (
         <article className="panel month-transactions">
           {rows.length ? (
             rows.map((transaction) => (
@@ -3479,6 +3515,7 @@ function AccountsSectionReal({
             </div>
           )}
         </article>
+        )}
         {!detail.archived && (
           <QuickActions openAction={(kind) => onAdd(kind, detail.name)} />
         )}
@@ -8582,7 +8619,7 @@ function InformationSection() {
         <img src={assetPath("/money-elite-icon.png")} alt="Money Elite" />
         <div>
           <small>VERSIONE ATTUALE</small>
-          <h2>Money Elite versione 14.3</h2>
+          <h2>Money Elite versione 14.4</h2>
           <p>
             Gestione personale di conti, transazioni, pianificate, abbonamenti,
             finanziamenti, carte e budget.
@@ -13534,6 +13571,7 @@ export default function Home() {
       name: draft.name,
       type: draft.type,
       opening_balance: draft.openingBalance,
+      verify_accounting: draft.verifyAccounting,
       voucher_unit_value:
         draft.type === "meal_vouchers" ? draft.voucherUnitValue : null,
       notes: draft.notes || null,
