@@ -1,5 +1,9 @@
 type AccountRow = { id: string; dateISO?: string; amount: number; accounted?: boolean };
 
+export function isFutureAccountMovement(date: string | undefined, today: string): boolean {
+  return Boolean(date && date > today);
+}
+
 // Rows are effective bank movements, with transfers signed for the viewed account.
 // This is presentation only: it never changes accounting or confirmation status.
 export function accountView<T extends AccountRow>(

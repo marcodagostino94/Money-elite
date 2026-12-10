@@ -133,7 +133,7 @@ function worker() {
   const cache={match:async r=>entries.get(r.url||r),put:async(k,v)=>entries.set(k.url||k,v),addAll:async urls=>{for(const u of urls)entries.set(u,{asset:true});}};
   const ctx={URL,AbortController,setTimeout,clearTimeout,
     self:{location:{origin:'https://test.local',href:'https://test.local/Money-elite/sw.js'},addEventListener:(k,fn)=>handlers[k]=fn,skipWaiting:async()=>{},clients:{claim:async()=>{}}},
-    caches:{open:async()=>cache,match:async r=>cache.match(r),keys:async()=>['unrelated-cache','money-elite-v14-2','money-elite-v14-3','money-elite-v14-4'],delete:async key=>deleted.push(key)},
+    caches:{open:async()=>cache,match:async r=>cache.match(r),keys:async()=>['unrelated-cache','money-elite-v14-4','money-elite-v14-4-1','money-elite-v14-5'],delete:async key=>deleted.push(key)},
     fetch:()=>new Promise(()=>{})};
   vm.runInNewContext(workerSource,ctx);return {ctx,handlers,entries,deleted};
 }
@@ -154,7 +154,7 @@ test('worker installation saves scripts/styles with the correct GitHub base path
 
 test('activation preserves unrelated caches and previous app assets',async()=>{
   const {handlers,deleted}=worker();let activated;handlers.activate({waitUntil:p=>activated=p});await activated;
-  assert.deepEqual(deleted,['money-elite-v14-2']);
+  assert.deepEqual(deleted,['money-elite-v14-4']);
 });
 
 test('incomplete shell installation cannot activate a new worker',async()=>{

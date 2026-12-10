@@ -17,7 +17,7 @@ import {
 import { CondominiumSection } from "./condominium";
 import { TfrHistory } from "./tfr-history";
 import { remainingVouchers, voucherLabel } from "@/lib/money/vouchers";
-import { accountView } from "@/lib/money/account-view";
+import { accountView, isFutureAccountMovement } from "@/lib/money/account-view";
 import {
   formatItalianDate,
   loadMoneyData,
@@ -2517,10 +2517,12 @@ function TransactionRow({
   t,
   onOpen,
   cardView = false,
+  future = false,
 }: {
   t: Transaction;
   onOpen?: (t: Transaction) => void;
   cardView?: boolean;
+  future?: boolean;
 }) {
   const categoryTitle =
     t.category
@@ -2547,7 +2549,7 @@ function TransactionRow({
   return (
     <button
       type="button"
-      className={`transaction-row ${onOpen ? "clickable" : ""}`}
+      className={`transaction-row ${onOpen ? "clickable" : ""} ${future ? "account-future-transaction" : ""}`}
       onClick={() => onOpen?.(t)}
     >
       <div
@@ -2583,7 +2585,10 @@ function TransactionRow({
             → {accountMoney(t.destinationAmount, t.destinationCurrency)}
           </small>
         )}
-        <span>{t.date}</span>
+        <span className={future ? "account-future-date" : undefined}>
+          {future && <small className="account-future-badge">Futura</small>}
+          {t.date}
+        </span>
       </div>
       <i
         className={`transaction-direction-line ${t.kind === "transfer" || (t.kind === "card_repayment" && !cardView) ? "transfer" : displayAmount >= 0 ? "income" : "expense"}`}
@@ -3349,6 +3354,18 @@ function AccountsSectionReal({
   const [menu, setMenu] = useState<string | null>(null);
   const [detailId, setDetailId] = useState<string | null>(null);
   const [detailMonth, setDetailMonth] = useState(monthKeyFromDate(new Date()));
+  const [accountToday, setAccountToday] = useState(() => toIsoDate(new Date()));
+  useEffect(() => {
+    const updateDay = () => setAccountToday(toIsoDate(new Date()));
+    const timer = window.setInterval(updateDay, 60000);
+    window.addEventListener("focus", updateDay);
+    document.addEventListener("visibilitychange", updateDay);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", updateDay);
+      document.removeEventListener("visibilitychange", updateDay);
+    };
+  }, []);
   const [archivedOpen, setArchivedOpen] = useState(false);
   const [nonAccountedOnly, setNonAccountedOnly] = useState(false);
   const [openContainers, setOpenContainers] = useState<Set<string>>(
@@ -3421,7 +3438,7 @@ function AccountsSectionReal({
           : transaction,
       );
     const view = accountView(signedTransactions, detail.openingBalance, detailMonth,
-      toIsoDate(new Date()), Boolean(detail.verifyAccounting), nonAccountedOnly);
+      accountToday, Boolean(detail.verifyAccounting), nonAccountedOnly);
     const rows = view.visible;
     return (
       <section className="section-page">
@@ -3485,7 +3502,8 @@ function AccountsSectionReal({
             <h3 className="account-ledger-heading">Da contabilizzare <small>Tutti i mesi · {view.pending.length}</small></h3>
             <article className="panel month-transactions">
               {view.pending.length ? view.pending.map(transaction => (
-                <TransactionRow key={transaction.id} t={transaction} onOpen={openTransaction} />
+                <TransactionRow key={transaction.id} t={transaction} onOpen={openTransaction}
+                  future={isFutureAccountMovement(transaction.dateISO, accountToday)} />
               )) : <div className="empty">Nessuna transazione da contabilizzare.</div>}
             </article>
             {!nonAccountedOnly && (
@@ -3493,7 +3511,8 @@ function AccountsSectionReal({
                 <h3 className="account-ledger-heading">Contabilizzate <small>{monthLabel(detailMonth)} · {view.accounted.length}</small></h3>
                 <article className="panel month-transactions">
                   {view.accounted.length ? view.accounted.map(transaction => (
-                    <TransactionRow key={transaction.id} t={transaction} onOpen={openTransaction} />
+                    <TransactionRow key={transaction.id} t={transaction} onOpen={openTransaction}
+                      future={isFutureAccountMovement(transaction.dateISO, accountToday)} />
                   )) : <div className="empty">Nessuna transazione contabilizzata in {monthLabel(detailMonth)}.</div>}
                 </article>
               </div>
@@ -3507,6 +3526,7 @@ function AccountsSectionReal({
                 key={transaction.id}
                 t={transaction}
                 onOpen={openTransaction}
+                future={isFutureAccountMovement(transaction.dateISO, accountToday)}
               />
             ))
           ) : (
@@ -8619,7 +8639,7 @@ function InformationSection() {
         <img src={assetPath("/money-elite-icon.png")} alt="Money Elite" />
         <div>
           <small>VERSIONE ATTUALE</small>
-          <h2>Money Elite versione 14.4</h2>
+          <h2>Money Elite versione 14.5</h2>
           <p>
             Gestione personale di conti, transazioni, pianificate, abbonamenti,
             finanziamenti, carte e budget.

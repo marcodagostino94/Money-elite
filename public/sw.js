@@ -1,4 +1,4 @@
-const CACHE = "money-elite-v14-4";
+const CACHE = "money-elite-v14-5";
 const ROOT = new URL("./", self.location.href).href;
 
 self.addEventListener("install", (event) => {

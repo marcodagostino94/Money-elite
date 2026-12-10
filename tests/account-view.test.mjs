@@ -1,6 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { accountView } from '../lib/money/account-view.ts';
+import { accountView, isFutureAccountMovement } from '../lib/money/account-view.ts';
+
+test('future marker compares actual day, including month/year boundaries',()=>{
+  assert.equal(isFutureAccountMovement('2027-01-01','2026-12-31'),true);
+  assert.equal(isFutureAccountMovement('2026-12-10','2026-12-09'),true);
+  assert.equal(isFutureAccountMovement('2026-12-09','2026-12-09'),false);
+  assert.equal(isFutureAccountMovement('2026-12-08','2026-12-09'),false);
+  assert.equal(isFutureAccountMovement(undefined,'2026-12-09'),false);
+});
+test('marker disappears on transaction day regardless of accounting',()=>{
+  for (const accounted of [true,false]) {
+    const row={dateISO:'2026-12-10',accounted};
+    assert.equal(isFutureAccountMovement(row.dateISO,'2026-12-09'),true);
+    assert.equal(isFutureAccountMovement(row.dateISO,'2026-12-10'),false);
+  }
+});
 
 const rows = [
   {id:'nov',dateISO:'2026-11-30',amount:-20,accounted:false},
